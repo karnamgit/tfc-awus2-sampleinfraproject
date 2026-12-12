@@ -35,7 +35,7 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, macOS, ARM64]
     concurrency:
-      group: terrakube-sampleinfraproject-${{ matrix.environment }}
+      group: terrakube-cli-plan-${{ matrix.environment }}
       cancel-in-progress: false
     strategy:
       max-parallel: 1
@@ -44,68 +44,50 @@ jobs:
           - dev
           - test
     env:
-      TERRAKUBE_API_URL: ${{ secrets.TERRAKUBE_API_URL }}
       TERRAKUBE_API_TOKEN: ${{ secrets.TERRAKUBE_API_TOKEN }}
-      TERRAKUBE_ORGANIZATION_ID: ${{ secrets.TERRAKUBE_ORGANIZATION_ID }}
-      TERRAKUBE_DEV_WORKSPACE_ID: ${{ secrets.TERRAKUBE_DEV_WORKSPACE_ID }}
-      TERRAKUBE_TEST_WORKSPACE_ID: ${{ secrets.TERRAKUBE_TEST_WORKSPACE_ID }}
-      TERRAKUBE_PLAN_TEMPLATE_ID: ${{ secrets.TERRAKUBE_PLAN_TEMPLATE_ID }}
+      TERRAKUBE_REGISTRY_TOKEN: ${{ secrets.TERRAKUBE_REGISTRY_TOKEN }}
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
     steps:
-      - name: Queue and monitor Terrakube plan
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.6.6
+          terraform_wrapper: false
+
+      - name: Configure Terrakube credentials
+        env:
+          TERRAKUBE_API_TOKEN: ${{ secrets.TERRAKUBE_API_TOKEN }}
+          TERRAKUBE_REGISTRY_TOKEN: ${{ secrets.TERRAKUBE_REGISTRY_TOKEN }}
         run: |
           set -euo pipefail
-          : "${TERRAKUBE_API_URL:?Set the TERRAKUBE_API_URL repository secret}"
           : "${TERRAKUBE_API_TOKEN:?Set the TERRAKUBE_API_TOKEN repository secret}"
-          : "${TERRAKUBE_ORGANIZATION_ID:?Set the TERRAKUBE_ORGANIZATION_ID repository secret}"
-          : "${TERRAKUBE_PLAN_TEMPLATE_ID:?Set the TERRAKUBE_PLAN_TEMPLATE_ID repository secret}"
+          : "${TERRAKUBE_REGISTRY_TOKEN:?Set the TERRAKUBE_REGISTRY_TOKEN repository secret}"
+          umask 077
+          credentials_file="$RUNNER_TEMP/terraformrc.json"
+          python3 - <<'PY' > "$credentials_file"
+          import json
+          import os
 
-          case "${{ matrix.environment }}" in
-            dev) workspace_id="${TERRAKUBE_DEV_WORKSPACE_ID:?Set the TERRAKUBE_DEV_WORKSPACE_ID repository secret}" ;;
-            test) workspace_id="${TERRAKUBE_TEST_WORKSPACE_ID:?Set the TERRAKUBE_TEST_WORKSPACE_ID repository secret}" ;;
-            *) echo "Unsupported environment" >&2; exit 2 ;;
-          esac
+          print(json.dumps({"credentials": {
+              "terrakube-api.localhost": {"token": os.environ["TERRAKUBE_API_TOKEN"]},
+              "terrakube-reg.localhost": {"token": os.environ["TERRAKUBE_REGISTRY_TOKEN"]},
+          }}))
+          PY
+          chmod 600 "$credentials_file"
+          echo "TF_CLI_CONFIG_FILE=$credentials_file" >> "$GITHUB_ENV"
 
-          api_url="${TERRAKUBE_API_URL%/}"
-          payload="$(jq -cn \
-            --arg template "${TERRAKUBE_PLAN_TEMPLATE_ID}" \
-            --arg workspace "${workspace_id}" \
-            '{data:{type:"job",attributes:{templateReference:$template},relationships:{workspace:{data:{type:"workspace",id:$workspace}}}}}')"
+      - name: Initialize remote workspace
+        working-directory: env/${{ matrix.environment }}
+        run: terraform init -input=false -lockfile=readonly
 
-          response="$(curl --silent --show-error --fail-with-body --max-time 30 \
-            --config - \
-            --request POST \
-            --data "${payload}" \
-            "${api_url}/api/v1/organization/${TERRAKUBE_ORGANIZATION_ID}/job" <<EOF
-          header = "Authorization: Bearer ${TERRAKUBE_API_TOKEN}"
-          header = "Content-Type: application/vnd.api+json"
-          header = "Accept: application/vnd.api+json"
-          EOF
-          )"
-          job_id="$(printf '%s' "$response" | jq -r '.data.id // empty')"
-          if [[ -z "$job_id" ]]; then
-            echo "Terrakube did not return a job ID" >&2
-            exit 1
-          fi
+      - name: Validate configuration
+        working-directory: env/${{ matrix.environment }}
+        run: terraform validate
 
-          echo "Queued ${matrix.environment} plan as Terrakube job ${job_id}"
-          for attempt in $(seq 1 180); do
-            job_response="$(curl --silent --show-error --fail-with-body --max-time 30 \
-              --config - \
-              "${api_url}/api/v1/organization/${TERRAKUBE_ORGANIZATION_ID}/job/${job_id}" <<EOF
-          header = "Authorization: Bearer ${TERRAKUBE_API_TOKEN}"
-          header = "Accept: application/vnd.api+json"
-          EOF
-            )"
-            status="$(printf '%s' "$job_response" | jq -r '.data.attributes.status // "unknown"')"
-            echo "${matrix.environment} job ${job_id}: ${status}"
-            case "$status" in
-              completed) exit 0 ;;
-              failed|cancelled|aborted)
-                echo "Terrakube ${matrix.environment} plan ended with status ${status}" >&2
-                exit 1
-                ;;
-            esac
-            sleep 10
-          done
-          echo "Timed out waiting for Terrakube job ${job_id}" >&2
-          exit 1
+      - name: Run plan only
+        working-directory: env/${{ matrix.environment }}
+        run: terraform plan -input=false -var-file=terraform.tfvars -no-color
