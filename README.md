@@ -1,40 +1,41 @@
 # AWS sample application infrastructure
 
-This Terraform root configuration creates an application VPC by calling the `vpc` module from the Terrakube Registry at `terrakube-reg.localhost/simple/vpc/aws`, pinned to version `1.0.0`. Environment-specific inputs live in `env/dev/terraform.tfvars` and `env/test/terraform.tfvars`; each file declares the VPC CIDR plus explicit public and private subnet CIDRs. Both target `us-west-2`; subnet list entries map to sorted available standard AZs. NAT gateways are disabled by default to avoid ongoing charges. No `terraform apply` is run by automation.
+This repository contains separate Terraform roots for the Terrakube `dev` and `test` workspaces. Each root calls the `vpc` module from the Terrakube Registry at `terrakube-reg.localhost/simple/vpc/aws`, pinned to version `1.0.0`. Each environment declares its VPC CIDR and explicit public/private subnet CIDRs in its own `terraform.tfvars`. The module maps subnet list entries to sorted available standard AZs. NAT gateways are disabled by default to avoid ongoing charges. The workflow only plans; it never applies.
+
+## Terrakube workspaces
+
+Create two Terraform workspaces in the `simple` Terrakube organization using this repository, branch `main`, and Terraform version `1.6.6`:
+
+| Workspace | Working directory |
+| --- | --- |
+| `sample-app-dev` | `env/dev` |
+| `sample-app-test` | `env/test` |
+
+Use remote execution. Configure AWS credentials securely in each Terrakube workspace, preferably with a dedicated least-privilege IAM identity. At minimum, planning requires `ec2:DescribeAvailabilityZones` plus read permissions for any existing resources. Do not put AWS credentials in this repository or in GitHub Actions secrets.
+
+The Terrakube workspace owns its state. Dev and test each have separate remote state managed by Terrakube; this repo has no local backend or committed state file. Protect Terrakube's state storage and backups because state can contain sensitive values.
 
 ## GitHub Actions
 
-The workflow at `.github/workflows/terraform-plan.yml` checks formatting on pull requests and pushes to `main`. For pushes to `main` and manual runs on `main`, it then initializes the Terrakube Registry module, validates the configuration, and runs a plan for both `dev` and `test` on a self-hosted Apple Silicon Mac runner, selecting the matching `env/<environment>/terraform.tfvars`. Plans use separate local state files and never apply changes.
+`.github/workflows/terraform-plan.yml` checks Terraform formatting on pull requests and pushes to `main`. Pushes and manual dispatches on `main` queue a plan for each Terrakube workspace and wait for each job to finish. It does not apply changes.
 
-Add a repository-scoped GitHub Actions runner with labels `self-hosted`, `macOS`, and `ARM64` on the Mac that should hold the state. Keep the runner service running. The plan job requires these GitHub repository Actions secrets:
+The trigger job runs on a repository-scoped GitHub Actions self-hosted Mac runner with labels `self-hosted`, `macOS`, and `ARM64`, because it must reach the local Minikube API at `http://terrakube-api.localhost`. Keep `minikube tunnel` running while jobs execute. Add these repository Actions secrets:
 
 | Secret | Purpose |
 | --- | --- |
-| `AWS_ACCESS_KEY_ID` | IAM access key allowed to read AWS configuration and plan the target resources |
-| `AWS_SECRET_ACCESS_KEY` | Matching IAM secret access key |
-| `AWS_SESSION_TOKEN` | Optional session token for temporary credentials |
-| `TERRAKUBE_REGISTRY_TOKEN` | Terrakube token with permission to download private registry modules |
-| `TERRAKUBE_REGISTRY_TOKEN` | Terrakube token with permission to download private registry modules |
+| `TERRAKUBE_API_URL` | `http://terrakube-api.localhost` for this Minikube setup |
+| `TERRAKUBE_API_TOKEN` | Terrakube PAT allowed to create and read jobs in the organization |
+| `TERRAKUBE_ORGANIZATION_ID` | ID of the organization containing the workspaces |
+| `TERRAKUBE_DEV_WORKSPACE_ID` | ID of `sample-app-dev` |
+| `TERRAKUBE_TEST_WORKSPACE_ID` | ID of `sample-app-test` |
+| `TERRAKUBE_PLAN_TEMPLATE_ID` | ID of a plan-only template |
 
-Use a dedicated least-privilege IAM identity. At minimum, planning requires `ec2:DescribeAvailabilityZones`; permissions to read any existing managed resources are also needed. The workflow does not create resources, but its credentials should still be protected. Restrict write access to this repository and protect `main`, because self-hosted runners expose the machine to repository workflows. Configure the self-hosted runner on the Mac that can reach `terrakube-reg.localhost`; the registry token is written to a runner-temporary Terraform CLI config with owner-only permissions.
+Restrict write access to this repository and protect `main`; self-hosted runners expose the local machine to repository workflows. Pull requests run formatting only and receive no Terrakube token. Terrakube performs Terraform initialization, module download, validation, and planning inside each workspace.
 
-Pull requests run validation only and do not receive AWS credentials. Merges or direct commits to `main` run validation and then a plan. `workflow_dispatch` can manually run the same plan from `main`. An offline Mac runner leaves the plan job queued until it reconnects.
+## Environment inputs
 
-## Local state
+`env/dev/terraform.tfvars` defines VPC CIDR `10.80.0.0/16`, with public subnets `10.80.1.0/24` and `10.80.2.0/24`, and private subnets `10.80.11.0/24` and `10.80.12.0/24`.
 
-The plan job stores each environment's state on the Mac runner at:
+`env/test/terraform.tfvars` defines VPC CIDR `10.81.0.0/16`, with public subnets `10.81.1.0/24` and `10.81.2.0/24`, and private subnets `10.81.11.0/24` and `10.81.12.0/24`.
 
-```text
-~/.local/state/tfc-awus2-sampleinfraproject/dev/terraform.tfstate
-~/.local/state/tfc-awus2-sampleinfraproject/test/terraform.tfstate
-```
-
-The workflow creates the directory with owner-only permissions and sets a restrictive umask. The state and lock files are outside the Git checkout and are excluded from Git. Terraform state can contain sensitive values; protect the Mac account and make private, access-controlled backups if needed. Since the workflow is plan-only, an initial run may not create the state file until a later apply. No apply step is configured, so new resources will remain proposed by plans.
-
-Keep the environments' state files separate. Do not run plans or applies for the same environment concurrently from another machine or backend. The workflow serializes its matrix jobs and uses a separate concurrency group for each environment. This local-state setup does not create or trigger Terrakube dev/test workspaces. Running the same VPCs from Terrakube would create separate state; migrate the state owner before enabling that execution path.
-
-## Inputs and outputs
-
-Defaults are in `variables.tf`: `project_name`, `environment`, `aws_region`, `vpc_cidr`, `enable_nat_gateway`, and additional `tags`. The checked-in `env/dev/terraform.tfvars` and `env/test/terraform.tfvars` also define a `subnet_cidrs` object with separate `public` and `private` lists. Lists must each contain one to three valid IPv4 CIDRs and have equal lengths. Put secrets in GitHub Actions secrets, not in tfvars files. Additional private `.tfvars` files are ignored by Git.
-
-The root module exports `vpc_id`, `public_subnet_ids`, and `private_subnet_ids`. Review the plan before any future apply. Enabling NAT gateways incurs AWS hourly and data-processing costs.
+Each public/private subnet list must contain the same number of valid IPv4 CIDRs (one to three). Entries map by index to sorted available standard AZs in `us-west-2`. NAT gateways are off by default; enabling them incurs ongoing charges. Review each plan before any future apply.

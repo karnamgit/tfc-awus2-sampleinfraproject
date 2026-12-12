@@ -7,6 +7,4 @@ terraform {
       version = ">= 5.0, < 6.0"
     }
   }
-
-  backend "local" {}
 }
