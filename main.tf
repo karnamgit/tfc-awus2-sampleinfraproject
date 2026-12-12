@@ -15,15 +15,15 @@ locals {
   availability_zones = slice(
     sort(data.aws_availability_zones.available.names),
     0,
-    var.availability_zone_count
+    length(var.subnet_cidrs.public)
   )
 
   public_subnet_cidrs = {
-    for index, zone in local.availability_zones : zone => cidrsubnet(var.vpc_cidr, 8, index)
+    for index, zone in local.availability_zones : zone => var.subnet_cidrs.public[index]
   }
 
   private_subnet_cidrs = {
-    for index, zone in local.availability_zones : zone => cidrsubnet(var.vpc_cidr, 8, index + var.availability_zone_count)
+    for index, zone in local.availability_zones : zone => var.subnet_cidrs.private[index]
   }
 
   common_tags = merge(var.tags, {
@@ -34,7 +34,8 @@ locals {
 }
 
 module "vpc" {
-  source = "git::https://github.com/karnamgit/terraform-aws-vpc.git?ref=v1.0.0"
+  source  = "terrakube-reg.localhost/simple/vpc/aws"
+  version = "1.0.0"
 
   name                 = "${var.project_name}-${var.environment}"
   vpc_cidr             = var.vpc_cidr

@@ -32,14 +32,21 @@ variable "vpc_cidr" {
   }
 }
 
-variable "availability_zone_count" {
-  description = "Number of available AZs to use for public and private subnets."
-  type        = number
-  default     = 2
+variable "subnet_cidrs" {
+  description = "Explicit public and private subnet CIDRs. Each list entry maps to a sorted available AZ."
+  type = object({
+    public  = list(string)
+    private = list(string)
+  })
 
   validation {
-    condition     = var.availability_zone_count >= 1 && var.availability_zone_count <= 3 && floor(var.availability_zone_count) == var.availability_zone_count
-    error_message = "availability_zone_count must be an integer from 1 through 3."
+    condition = (
+      length(var.subnet_cidrs.public) >= 1 &&
+      length(var.subnet_cidrs.public) <= 3 &&
+      length(var.subnet_cidrs.public) == length(var.subnet_cidrs.private) &&
+      alltrue([for cidr in concat(var.subnet_cidrs.public, var.subnet_cidrs.private) : can(cidrhost(cidr, 0))])
+    )
+    error_message = "Provide one to three valid IPv4 CIDRs in each subnet list, with the same number of public and private subnets."
   }
 }
 
