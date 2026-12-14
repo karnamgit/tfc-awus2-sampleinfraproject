@@ -1,6 +1,6 @@
 # AWS sample application infrastructure
 
-Root-level Terraform configuration that calls the `vpc` module from the Terrakube Registry (`terrakube-reg.localhost/simple/vpc/aws`, version `2.0.0`). It creates one VPC, one public subnet and one VM per environment. Environment values live only in `env/<environment>/terraform.tfvars`.
+Root-level Terraform configuration that calls the `vpc` module from the Terrakube Registry (`terrakube-reg.localhost/simple/vpc/aws`, version `2.0.0`). It creates one VPC, one public subnet and one VM per environment. Both environments use AWS US West (Oregon), `us-west-2`, with the subnet in `us-west-2a`. Environment values live only in `env/<environment>/terraform.tfvars`.
 
 ## Layout
 
@@ -29,4 +29,6 @@ Configure AWS credentials in each Terrakube workspace, not in this repository or
 
 ## GitHub Actions
 
-`.github/workflows/terraform-plan.yml` checks formatting on pull requests and pushes to `main`. On `main` it runs `init`, `validate` and a plan for each environment on a self-hosted Mac runner (needs `minikube tunnel` running). It never applies. Required repository secrets: `TERRAKUBE_API_TOKEN` and `TERRAKUBE_REGISTRY_TOKEN`.
+`.github/workflows/terraform-plan.yml` checks formatting on pull requests and pushes to `main`. A push to `main` runs `init`, `validate` and a Terrakube remote plan for each environment. The workflow never applies.
+
+The self-hosted macOS ARM64 runner must be online, resolve both `terrakube-api.localhost` and `terrakube-reg.localhost`, and reach them over HTTPS with trusted certificates. A running `minikube tunnel` alone does not provide DNS or trusted certificates. The Terrakube executor must also resolve and reach both hostnames over HTTPS and trust their certificates. Configure the repository secrets `TERRAKUBE_API_TOKEN` and `TERRAKUBE_REGISTRY_TOKEN`, and configure AWS credentials in both workspaces. Commit the root `.terraform.lock.hcl`: CI initializes with `-lockfile=readonly`.

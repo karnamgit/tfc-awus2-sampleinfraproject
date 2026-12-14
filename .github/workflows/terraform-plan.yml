@@ -68,7 +68,7 @@ jobs:
           : "${TERRAKUBE_API_TOKEN:?Set the TERRAKUBE_API_TOKEN repository secret}"
           : "${TERRAKUBE_REGISTRY_TOKEN:?Set the TERRAKUBE_REGISTRY_TOKEN repository secret}"
           umask 077
-          credentials_file="$RUNNER_TEMP/terraformrc.json"
+          credentials_file="$RUNNER_TEMP/terraformrc-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${{ matrix.environment }}.json"
           python3 - <<'PY' > "$credentials_file"
           import json
           import os
@@ -89,3 +89,7 @@ jobs:
 
       - name: Run plan only
         run: terraform plan -input=false -var-file=env/${{ matrix.environment }}/terraform.tfvars -no-color
+
+      - name: Remove Terrakube credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/terraformrc-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${{ matrix.environment }}.json"
