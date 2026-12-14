@@ -27,7 +27,7 @@ jobs:
           terraform_wrapper: false
 
       - name: Check formatting
-        run: find env modules -name '*.tf' -print0 | xargs -0 terraform fmt -check
+        run: terraform fmt -check
 
   terrakube-plan:
     name: Terrakube plan (${{ matrix.environment }})
@@ -47,6 +47,7 @@ jobs:
       TERRAKUBE_API_TOKEN: ${{ secrets.TERRAKUBE_API_TOKEN }}
       TERRAKUBE_REGISTRY_TOKEN: ${{ secrets.TERRAKUBE_REGISTRY_TOKEN }}
       TF_IN_AUTOMATION: "true"
+      TF_WORKSPACE: sample-app-${{ matrix.environment }}
       TF_INPUT: "false"
     steps:
       - name: Check out repository
@@ -81,13 +82,10 @@ jobs:
           echo "TF_CLI_CONFIG_FILE=$credentials_file" >> "$GITHUB_ENV"
 
       - name: Initialize remote workspace
-        working-directory: env/${{ matrix.environment }}
         run: terraform init -input=false -lockfile=readonly
 
       - name: Validate configuration
-        working-directory: env/${{ matrix.environment }}
         run: terraform validate
 
       - name: Run plan only
-        working-directory: env/${{ matrix.environment }}
-        run: terraform plan -input=false -var-file=terraform.tfvars -no-color
+        run: terraform plan -input=false -var-file=env/${{ matrix.environment }}/terraform.tfvars -no-color

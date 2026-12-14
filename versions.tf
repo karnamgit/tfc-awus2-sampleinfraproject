@@ -1,12 +1,13 @@
 terraform {
   required_version = ">= 1.2.0"
 
+  # Select the workspace per environment with TF_WORKSPACE (sample-app-dev, sample-app-test).
   cloud {
     hostname     = "terrakube-api.localhost"
     organization = "simple"
 
     workspaces {
-      name = "sample-app-test"
+      tags = ["sample-app"]
     }
   }
 

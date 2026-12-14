@@ -14,21 +14,24 @@ variable "aws_region" {
 }
 
 variable "vpc_cidr" {
-  description = "IPv4 CIDR block for this environment's VPC."
+  description = "IPv4 CIDR block for the VPC."
   type        = string
 }
 
-variable "subnet_cidrs" {
-  description = "Explicit public and private subnet CIDRs."
-  type = object({
-    public  = list(string)
-    private = list(string)
-  })
+variable "subnet_cidr" {
+  description = "IPv4 CIDR block for the subnet."
+  type        = string
 }
 
-variable "enable_nat_gateway" {
-  description = "Whether private subnets need paid NAT gateway egress."
-  type        = bool
+variable "availability_zone" {
+  description = "Availability zone for the subnet."
+  type        = string
+}
+
+variable "instance_type" {
+  description = "EC2 instance type for the VM."
+  type        = string
+  default     = "t3.micro"
 }
 
 variable "tags" {
